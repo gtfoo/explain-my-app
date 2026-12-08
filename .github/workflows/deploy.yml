@@ -1,0 +1,110 @@
+# Test and build the static page on a pinned runner, then rsync out/ to the droplet.
+#
+# Nothing builds on the box, nothing runs there and nothing restarts: Caddy serves
+# the directory. Until the deploy key is installed and the secrets are set, the
+# ship steps report "not configured" and the run stays green, so a push never
+# fails for a reason unrelated to the code. The page has no dependencies, so there
+# is no npm ci and no lockfile.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    # Only prose. Never scripts/, tests/, src/, skill/ or examples/ (see ~/Git/NEW-APP.md §6).
+    paths-ignore:
+      - "*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.2"
+
+      # npm test builds out/ first, then runs the tests against it.
+      - run: npm test
+
+      - name: Is the deploy configured?
+        id: cfg
+        env:
+          HOST: ${{ secrets.DROPLET_HOST }}
+          KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          KNOWN: ${{ secrets.DROPLET_KNOWN_HOSTS }}
+          APP_DIR: ${{ secrets.DROPLET_APP_DIR }}
+        run: |
+          missing=""
+          [ -n "$HOST" ] || missing="$missing DROPLET_HOST"
+          [ -n "$KEY" ] || missing="$missing DROPLET_SSH_KEY"
+          [ -n "$KNOWN" ] || missing="$missing DROPLET_KNOWN_HOSTS"
+          [ -n "$APP_DIR" ] || missing="$missing DROPLET_APP_DIR"
+          if [ -n "$missing" ]; then
+            echo "deploy not configured yet (missing:$missing) - tests and build passed, nothing shipped"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Plain OpenSSH with a pinned host key (DROPLET_KNOWN_HOSTS): the deploy key is
+      # handled by nothing but ssh, and host-key checking stays on.
+      - name: Configure SSH
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          KNOWN: ${{ secrets.DROPLET_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONF
+          Host droplet
+            HostName ${{ secrets.DROPLET_HOST }}
+            Port ${{ secrets.DROPLET_PORT || '22' }}
+            User ${{ secrets.DROPLET_USER || 'deploy' }}
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            BatchMode yes
+          CONF
+
+      - name: Ship
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          APP_DIR: ${{ secrets.DROPLET_APP_DIR }}
+        run: |
+          # --delete keeps the box identical to the build; nothing under out/ is state.
+          rsync -az --delete -e ssh out/ "droplet:$APP_DIR/out/"
+          echo "shipped $(find out -type f | wc -l) file(s) to $APP_DIR/out/"
+
+      # The address answers only once the droplet agent has added the Caddy block,
+      # which waits for the first deploy. Until then this says so and skips; set the
+      # repository variable SITE_LIVE=true when the block exists, and from then on a
+      # wrong or missing page fails the run.
+      - name: Verify over real DNS
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          set -e
+          if [ "${{ vars.SITE_LIVE }}" != "true" ]; then
+            echo "SITE_LIVE is not set: the site isn't switched on yet, so there is nothing to compare"
+            exit 0
+          fi
+          URL=https://explain-my-app.gtfoo.com/
+          test -s out/index.html   # positive control: the build we compare against exists
+          code=$(curl -s -o served.html -w '%{http_code}' "$URL")
+          echo "$URL -> $code"
+          [ "$code" = 200 ] || { echo "not serving 200"; exit 1; }
+          # A 200 from Caddy's default or a stale copy would pass a status check; the bytes cannot.
+          [ "$(sha256sum < served.html)" = "$(sha256sum < out/index.html)" ] || { echo "served page differs from this build"; exit 1; }
+          echo "served page matches this build ($(wc -c < served.html) bytes)"
+          code=$(curl -s -o served-skill.md -w '%{http_code}' "${URL}skill/SKILL.md")
+          [ "$code" = 200 ] || { echo "skill/SKILL.md -> $code"; exit 1; }
+          [ "$(sha256sum < served-skill.md)" = "$(sha256sum < out/skill/SKILL.md)" ] || { echo "served skill differs from this build"; exit 1; }
+          echo "skill/SKILL.md matches this build"

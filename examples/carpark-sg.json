@@ -1,0 +1,1254 @@
+{
+  "version": 1,
+  "title": "Carpark SG: how it works",
+  "summary": "Generated with the sequence-demo-map skill. Find parking near a place with live lots and the cost for your stay, from Singapore's public data, and fill missing rates with an AI web lookup or by hand.",
+  "repo": "https://github.com/gtfoo/sg-carpark-rates",
+  "ref": "cce29958fe42629c52bdc13c6ea57756aa3cc982",
+  "groups": [
+    {
+      "id": "app",
+      "label": "Carpark SG (Next.js)"
+    }
+  ],
+  "participants": [
+    {
+      "id": "you",
+      "name": "Driver",
+      "sub": "A person",
+      "color": "slate"
+    },
+    {
+      "id": "page",
+      "name": "Browser",
+      "sub": "src/app/page.tsx",
+      "color": "blue",
+      "group": "app"
+    },
+    {
+      "id": "next",
+      "name": "Next.js server",
+      "sub": "API routes",
+      "color": "teal",
+      "group": "app",
+      "checklist": [
+        "Combines public data into one answer",
+        "Keys and LLM calls stay here",
+        "Rate limits the paid lookups"
+      ]
+    },
+    {
+      "id": "db",
+      "name": "SQLite",
+      "sub": "saved rates, gaps, cache",
+      "color": "amber",
+      "group": "app"
+    },
+    {
+      "id": "onemap",
+      "name": "OneMap",
+      "sub": "Geocoding + walking routes",
+      "color": "pink"
+    },
+    {
+      "id": "datagov",
+      "name": "data.gov.sg",
+      "sub": "HDB list, live lots, rates, holidays",
+      "color": "violet"
+    },
+    {
+      "id": "datamall",
+      "name": "LTA DataMall",
+      "sub": "Commercial car park lots",
+      "color": "violet"
+    },
+    {
+      "id": "tavily",
+      "name": "Tavily",
+      "sub": "Web search",
+      "color": "pink"
+    },
+    {
+      "id": "llm",
+      "name": "LLM chain",
+      "sub": "Gemini, then Claude, then OpenAI",
+      "color": "violet",
+      "checklist": [
+        "Via the AI SDK (generateObject)",
+        "Order set by LLM_MODELS"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "rate",
+      "question": "Destination's rate known?",
+      "options": [
+        {
+          "id": "known",
+          "label": "Known or nearby",
+          "guard": "rate found",
+          "tone": "ok",
+          "desc": "Nothing to log."
+        },
+        {
+          "id": "none",
+          "label": "Unknown",
+          "guard": "no rate, nothing near",
+          "tone": "neutral",
+          "desc": "Logged as a gap; the page offers the AI lookup."
+        }
+      ]
+    },
+    {
+      "id": "found",
+      "question": "Rate found on the web?",
+      "options": [
+        {
+          "id": "yes",
+          "label": "Found",
+          "guard": "cited rate",
+          "tone": "ok",
+          "desc": "Saved as an AI-retrieved rate, marked to verify."
+        },
+        {
+          "id": "no",
+          "label": "Not found",
+          "guard": "no results",
+          "tone": "bad",
+          "desc": "The page says so; you can add it yourself."
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "f1",
+      "kind": "divider",
+      "title": "Find parking and what it costs near a place",
+      "note": "One search combines a geocode, five public data feeds, your saved rates and walking routes into ranked car parks with prices for your stay."
+    },
+    {
+      "id": "s1",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Suggest addresses as you type",
+      "section": "Search",
+      "source": "src/app/AddressInput.tsx:51, src/app/api/suggest/route.ts:22",
+      "method": "GET",
+      "path": "/api/suggest?q=jem",
+      "format": "none"
+    },
+    {
+      "id": "s1b",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Suggestions",
+      "section": "Search",
+      "source": "src/lib/onemap.ts:143-150",
+      "method": "GET",
+      "path": "https://www.onemap.gov.sg/api/common/elastic/search?searchVal=jem…",
+      "ep": "GET onemap elastic/search",
+      "format": "none"
+    },
+    {
+      "id": "s1br",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Matches",
+      "section": "Search",
+      "source": "src/lib/onemap.ts:150",
+      "status": "200 OK",
+      "pair": "s1b",
+      "body": {
+        "results": [
+          {
+            "SEARCHVAL": "JEM",
+            "POSTAL": "608549"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s1r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Suggestions",
+      "section": "Search",
+      "source": "src/app/api/suggest/route.ts:22-36",
+      "status": "200 OK",
+      "pair": "s1",
+      "body": {
+        "suggestions": [
+          {
+            "name": "JEM",
+            "postal": "608549"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s2",
+      "kind": "async",
+      "from": "you",
+      "to": "page",
+      "title": "Search: Jem, 2 hours",
+      "section": "Search",
+      "source": "src/app/page.tsx:108-124",
+      "ui": true,
+      "method": "User action",
+      "path": "picks a place and a duration",
+      "ep": "search",
+      "format": "fields",
+      "body": [
+        [
+          "Destination",
+          "Jem"
+        ],
+        [
+          "Stay",
+          "120 minutes"
+        ]
+      ]
+    },
+    {
+      "id": "s3",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Search car parks",
+      "section": "Search",
+      "source": "src/app/page.tsx:122-124, src/app/api/search/route.ts:10-64",
+      "method": "GET",
+      "path": "/api/search?q=Jem&minutes=120",
+      "format": "none",
+      "note": "Never cached: availability changes every minute."
+    },
+    {
+      "id": "s4",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Geocode the destination",
+      "section": "Search",
+      "source": "src/lib/search.ts:202-205, src/lib/onemap.ts:82-92",
+      "method": "GET",
+      "path": "https://www.onemap.gov.sg/api/common/elastic/search?searchVal=Jem…",
+      "ep": "geocode",
+      "format": "none",
+      "note": "Skipped for a near-me search, which arrives as lat and lng."
+    },
+    {
+      "id": "s4r",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Place",
+      "section": "Search",
+      "source": "src/lib/onemap.ts:92",
+      "status": "200 OK",
+      "pair": "s4",
+      "body": {
+        "name": "JEM",
+        "postal": "608549",
+        "location": {
+          "lat": 1.3333,
+          "lng": 103.7436
+        }
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s5",
+      "kind": "request",
+      "from": "next",
+      "to": "datagov",
+      "title": "HDB car park list (cached a day)",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:135-153, src/lib/sources/hdb.ts:56-57, src/lib/sources/datagov.ts:82-92",
+      "method": "GET",
+      "path": "https://data.gov.sg/api/action/datastore_search?resource_id=…",
+      "ep": "datastore_search: HDB car parks",
+      "format": "none",
+      "note": "These five fetches run in parallel (Promise.all). The 2,268-row HDB list and mall rates are cached for a day in memory, with the last good copy in SQLite if data.gov.sg rate-limits."
+    },
+    {
+      "id": "s5r",
+      "kind": "response",
+      "from": "datagov",
+      "to": "next",
+      "title": "Car parks",
+      "section": "Gather data",
+      "source": "src/lib/sources/hdb.ts:57",
+      "status": "200 OK",
+      "pair": "s5",
+      "format": "fields",
+      "body": [
+        [
+          "Rows",
+          "2,268 HDB car parks with location and charging scheme"
+        ]
+      ]
+    },
+    {
+      "id": "s6",
+      "kind": "request",
+      "from": "next",
+      "to": "datagov",
+      "title": "Live lots for HDB car parks",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:176-184, src/lib/sources/availability.ts:34-41",
+      "method": "GET",
+      "path": "https://api.data.gov.sg/v1/transport/carpark-availability",
+      "ep": "carpark-availability",
+      "format": "none",
+      "note": "Best effort: a failure means no live lots, not a failed search."
+    },
+    {
+      "id": "s6r",
+      "kind": "response",
+      "from": "datagov",
+      "to": "next",
+      "title": "Lots available",
+      "section": "Gather data",
+      "source": "src/lib/sources/availability.ts:41",
+      "status": "200 OK",
+      "pair": "s6",
+      "body": {
+        "items": [
+          {
+            "carpark_data": [
+              {
+                "carpark_number": "J61",
+                "carpark_info": [
+                  {
+                    "lot_type": "C",
+                    "lots_available": "112",
+                    "total_lots": "420"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s7",
+      "kind": "request",
+      "from": "next",
+      "to": "datagov",
+      "title": "Mall and public holiday data",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:158-162, src/lib/sources/mallRates.ts:838-839, src/lib/sources/holidays.ts:20-24",
+      "method": "GET",
+      "path": "https://data.gov.sg/api/action/datastore_search?resource_id=…",
+      "ep": "datastore_search: mall rates, holidays",
+      "format": "none"
+    },
+    {
+      "id": "s7r",
+      "kind": "response",
+      "from": "datagov",
+      "to": "next",
+      "title": "Rate texts and holidays",
+      "section": "Gather data",
+      "source": "src/lib/sources/mallRates.ts:839",
+      "status": "200 OK",
+      "pair": "s7",
+      "format": "fields",
+      "body": [
+        [
+          "Mall rates",
+          "published rate text per car park"
+        ],
+        [
+          "Holidays",
+          "date → holiday name"
+        ]
+      ]
+    },
+    {
+      "id": "s8",
+      "kind": "request",
+      "from": "next",
+      "to": "datamall",
+      "title": "Live lots for commercial car parks",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:216, src/lib/sources/datamall.ts:66-75",
+      "method": "GET",
+      "path": "https://datamall2.mytransport.sg/ltaodataservice/CarParkAvailabilityv2",
+      "ep": "LTA CarParkAvailabilityv2",
+      "headers": {
+        "AccountKey": "DATAMALL_ACCOUNT_KEY",
+        "accept": "application/json"
+      },
+      "format": "none",
+      "note": "Returns nothing when DataMall isn't configured or is down; cards just show no live count."
+    },
+    {
+      "id": "s8r",
+      "kind": "response",
+      "from": "datamall",
+      "to": "next",
+      "title": "Lots",
+      "section": "Gather data",
+      "source": "src/lib/sources/datamall.ts:75",
+      "status": "200 OK",
+      "pair": "s8",
+      "body": {
+        "value": [
+          {
+            "CarParkID": "JEM",
+            "Development": "Jem",
+            "AvailableLots": 203,
+            "LotType": "C"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s9",
+      "kind": "request",
+      "from": "next",
+      "to": "db",
+      "title": "Saved rates near the place",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:237-242",
+      "method": "SQL",
+      "path": "SELECT … FROM rate_overrides WHERE lat IS NOT NULL",
+      "ep": "saved rates with coordinates",
+      "format": "fields",
+      "body": [
+        [
+          "Radius",
+          "2 km"
+        ]
+      ],
+      "note": "Rates people added or the AI lookup found; this is how Terminal 1's rate shows up when you search Terminal 2."
+    },
+    {
+      "id": "s9r",
+      "kind": "response",
+      "from": "db",
+      "to": "next",
+      "title": "Saved rates",
+      "section": "Gather data",
+      "source": "src/lib/search.ts:238",
+      "status": "rows",
+      "pair": "s9",
+      "format": "none"
+    },
+    {
+      "id": "s10",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Walking route to each candidate",
+      "section": "Rank",
+      "source": "src/lib/search.ts:341-352, src/lib/onemap.ts:206-217",
+      "method": "GET",
+      "path": "https://www.onemap.gov.sg/api/public/routingsvc/route?…&routeType=walk",
+      "ep": "routing (one per candidate, in parallel)",
+      "headers": {
+        "Authorization": "eyJ…"
+      },
+      "format": "none",
+      "note": "Up to ten in parallel; a failed route falls back to straight-line distance instead of failing the search."
+    },
+    {
+      "id": "s10r",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Walking distances",
+      "section": "Rank",
+      "source": "src/lib/onemap.ts:217",
+      "status": "200 OK",
+      "pair": "s10",
+      "body": {
+        "route_summary": {
+          "total_distance": 380
+        }
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s11",
+      "kind": "async",
+      "from": "next",
+      "to": "db",
+      "title": "Log a gap: no rate known here",
+      "section": "Rank",
+      "source": "src/lib/search.ts:422-438, src/lib/store/gaps.ts:46",
+      "alt": {
+        "d": "rate",
+        "o": "none"
+      },
+      "method": "SQL",
+      "path": "INSERT INTO gaps",
+      "ep": "record gap",
+      "format": "fields",
+      "body": [
+        [
+          "destination",
+          "Jem"
+        ],
+        [
+          "postal",
+          "608549"
+        ]
+      ],
+      "note": "Only when the destination has no rate, nothing saved is nearby, and no HDB car park is a short walk away: it feeds the list of rates to fill."
+    },
+    {
+      "id": "s3r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Ranked car parks with prices",
+      "section": "Show",
+      "source": "src/lib/search.ts:466-480, src/app/api/search/route.ts:71",
+      "status": "200 OK",
+      "pair": "s3",
+      "body": {
+        "destination": {
+          "name": "JEM",
+          "postal": "608549"
+        },
+        "dayType": "weekday",
+        "destinationRateFound": true,
+        "llmEnabled": true,
+        "results": [
+          {
+            "name": "Jem",
+            "walkMetres": 0,
+            "lotsAvailable": 203,
+            "fee": "$4.80",
+            "rateText": "$1.20/hr first 2 hr"
+          }
+        ],
+        "warnings": []
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s12",
+      "kind": "async",
+      "from": "page",
+      "to": "you",
+      "title": "Show the cards",
+      "section": "Show",
+      "source": "src/app/page.tsx:126-140",
+      "ui": true,
+      "method": "Screen",
+      "path": "results list and map",
+      "ep": "cards + map",
+      "format": "fields",
+      "body": [
+        [
+          "Card",
+          "name, walk, lots free, cost for your stay"
+        ]
+      ]
+    },
+    {
+      "id": "f2",
+      "kind": "divider",
+      "title": "Look up a missing rate with AI",
+      "note": "When the destination has no known rate, the page offers a web search; an LLM reads the results and saves a cited rate."
+    },
+    {
+      "id": "l1",
+      "kind": "async",
+      "from": "you",
+      "to": "page",
+      "title": "Search the web for its rate",
+      "section": "Ask",
+      "source": "src/app/page.tsx:695, src/app/page.tsx:433",
+      "ui": true,
+      "method": "User action",
+      "path": "presses Search the web for its rate",
+      "ep": "Search the web",
+      "format": "fields",
+      "body": [
+        [
+          "Destination",
+          "Jem"
+        ]
+      ]
+    },
+    {
+      "id": "l2",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Look up the rate",
+      "section": "Ask",
+      "source": "src/app/page.tsx:173-189, src/app/api/lookup/route.ts:9-73",
+      "method": "POST",
+      "path": "/api/lookup",
+      "body": {
+        "destination": "JEM",
+        "postal": "608549",
+        "lat": 1.3333,
+        "lng": 103.7436
+      },
+      "note": "Limited to 10 an hour per address and 100 a day overall (in memory), because each one costs a paid search and an LLM call."
+    },
+    {
+      "id": "l3",
+      "kind": "request",
+      "from": "next",
+      "to": "db",
+      "title": "Already have a rate?",
+      "section": "Ask",
+      "source": "src/lib/lookup.ts:144-155",
+      "method": "SQL",
+      "path": "SELECT … FROM rate_overrides",
+      "ep": "find existing rate",
+      "format": "fields",
+      "body": [
+        [
+          "postal",
+          "608549"
+        ],
+        [
+          "name",
+          "JEM"
+        ]
+      ],
+      "note": "A rate someone typed by hand is never overwritten by an AI one."
+    },
+    {
+      "id": "l3r",
+      "kind": "response",
+      "from": "db",
+      "to": "next",
+      "title": "None",
+      "section": "Ask",
+      "source": "src/lib/lookup.ts:147",
+      "status": "no rows",
+      "pair": "l3",
+      "format": "none"
+    },
+    {
+      "id": "l4",
+      "kind": "request",
+      "from": "next",
+      "to": "tavily",
+      "title": "Web search",
+      "section": "Research",
+      "source": "src/lib/lookup.ts:170-181, src/lib/websearch.ts:83-100, src/lib/websearch.ts:136-150",
+      "method": "POST",
+      "path": "https://api.tavily.com/search",
+      "ep": "POST api.tavily.com/search",
+      "headers": {
+        "Authorization": "Bearer TAVILY_API_KEY",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "query": "JEM 50 Jurong Gateway Road Singapore car park parking rates per hour 608549",
+        "search_depth": "advanced",
+        "max_results": 6,
+        "include_raw_content": "text"
+      },
+      "illustrative": true,
+      "note": "The query includes the street address (geocoded first), which decides whether pages with prices come back. Brave and others are fallbacks if Tavily fails."
+    },
+    {
+      "id": "l4r",
+      "kind": "response",
+      "from": "tavily",
+      "to": "next",
+      "title": "Six pages",
+      "section": "Research",
+      "source": "src/lib/websearch.ts:136-150",
+      "status": "200 OK",
+      "pair": "l4",
+      "body": {
+        "results": [
+          {
+            "title": "JEM Carpark Rates",
+            "url": "https://…",
+            "content": "Mon–Fri $1.20/hr…"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "l5",
+      "kind": "request",
+      "from": "next",
+      "to": "llm",
+      "title": "Extract the rate, with citations",
+      "section": "Research",
+      "source": "src/lib/lookup.ts:196-200, src/lib/llm.ts:138-185",
+      "method": "POST",
+      "path": "generateObject (AI SDK)",
+      "ep": "generateObject: RateExtraction schema",
+      "format": "fields",
+      "illustrative": true,
+      "body": [
+        [
+          "Models",
+          "LLM_MODELS chain, e.g. Gemini flash, then Claude Haiku, then GPT mini"
+        ],
+        [
+          "Output",
+          "weekday, Friday, Saturday, Sunday/PH rates, source URL, notes"
+        ]
+      ],
+      "note": "Tries each model in order until one answers; a chain spread across providers survives one provider's quota running out. Each call is logged to /var/lib/usage for the box dashboard."
+    },
+    {
+      "id": "l5r",
+      "kind": "response",
+      "from": "llm",
+      "to": "next",
+      "title": "Structured rate",
+      "section": "Research",
+      "source": "src/lib/llm.ts:160-170",
+      "status": "object",
+      "pair": "l5",
+      "body": {
+        "found": true,
+        "carparkName": "JEM",
+        "weekdayRate": "$1.20/hr first 2 hr",
+        "sourceUrl": "https://…"
+      },
+      "illustrative": true
+    },
+    {
+      "id": "l6",
+      "kind": "request",
+      "from": "next",
+      "to": "db",
+      "title": "Save it as an AI-found rate",
+      "section": "Save",
+      "source": "src/lib/lookup.ts:394-410, src/lib/store/rates.ts:202",
+      "alt": {
+        "d": "found",
+        "o": "yes"
+      },
+      "method": "SQL",
+      "path": "INSERT INTO rate_overrides … ON CONFLICT",
+      "ep": "upsert rate (source web-llm)",
+      "format": "fields",
+      "body": [
+        [
+          "source",
+          "web-llm"
+        ],
+        [
+          "notes",
+          "AI-retrieved — verify"
+        ]
+      ]
+    },
+    {
+      "id": "l6r",
+      "kind": "response",
+      "from": "db",
+      "to": "next",
+      "title": "Saved",
+      "section": "Save",
+      "source": "src/lib/store/rates.ts:202",
+      "alt": {
+        "d": "found",
+        "o": "yes"
+      },
+      "status": "row",
+      "pair": "l6",
+      "format": "none"
+    },
+    {
+      "id": "l2r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Found",
+      "section": "Save",
+      "source": "src/app/api/lookup/route.ts:73-74",
+      "alt": {
+        "d": "found",
+        "o": "yes"
+      },
+      "status": "200 OK",
+      "pair": "l2",
+      "body": {
+        "found": true,
+        "status": "found",
+        "override": {
+          "displayName": "JEM",
+          "weekdayRate": "$1.20/hr first 2 hr",
+          "source": "web-llm"
+        },
+        "sources": [
+          "https://…"
+        ]
+      },
+      "note": "The page then re-runs the search so the new rate appears on the card."
+    },
+    {
+      "id": "l7",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Not found",
+      "section": "Save",
+      "source": "src/lib/lookup.ts:183-190, src/lib/lookup.ts:248-254",
+      "alt": {
+        "d": "found",
+        "o": "no"
+      },
+      "status": "200 OK",
+      "pair": "l2",
+      "body": {
+        "found": false,
+        "status": "not-found",
+        "reason": "No web results for this destination.",
+        "sources": []
+      },
+      "note": "Seven checks end here: no web results (before the model is even called), the model found no rate, or the rate isn't backed by a cited page. Nothing is saved, and you can add the rate yourself."
+    },
+    {
+      "id": "f3",
+      "kind": "divider",
+      "title": "Add a rate yourself",
+      "note": "Paste a link or the rate text; an LLM turns it into fields, and it's saved as a manual rate."
+    },
+    {
+      "id": "m1",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Read the rate from what I pasted",
+      "section": "Add",
+      "source": "src/app/page.tsx:809-820, src/app/api/extract/route.ts:9-55",
+      "method": "POST",
+      "path": "/api/extract",
+      "body": {
+        "source": "url",
+        "value": "https://www.example-mall.sg/parking"
+      }
+    },
+    {
+      "id": "m2",
+      "kind": "request",
+      "from": "next",
+      "to": "llm",
+      "title": "Extract the rate",
+      "section": "Add",
+      "source": "src/lib/extract.ts:122-123",
+      "method": "POST",
+      "path": "generateObject (AI SDK)",
+      "ep": "generateObject: rate-extract",
+      "format": "fields",
+      "illustrative": true,
+      "body": [
+        [
+          "Input",
+          "the page text or pasted rate text"
+        ]
+      ]
+    },
+    {
+      "id": "m2r",
+      "kind": "response",
+      "from": "llm",
+      "to": "next",
+      "title": "Fields",
+      "section": "Add",
+      "source": "src/lib/extract.ts:122",
+      "status": "object",
+      "pair": "m2",
+      "body": {
+        "found": true,
+        "carparkName": "Example Mall",
+        "weekdayRate": "$1.50/hr"
+      },
+      "illustrative": true
+    },
+    {
+      "id": "m1r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Extracted",
+      "section": "Add",
+      "source": "src/app/api/extract/route.ts:55-56",
+      "status": "200 OK",
+      "pair": "m1",
+      "body": {
+        "found": true,
+        "carparkName": "Example Mall",
+        "weekdayRate": "$1.50/hr"
+      },
+      "illustrative": true
+    },
+    {
+      "id": "m3",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Save the rate",
+      "section": "Add",
+      "source": "src/app/page.tsx:824-835, src/app/api/rates/route.ts:20-82",
+      "method": "POST",
+      "path": "/api/rates",
+      "body": {
+        "matchType": "name",
+        "matchValue": "Example Mall",
+        "weekdayRate": "$1.50/hr",
+        "sourceUrl": "https://www.example-mall.sg/parking"
+      }
+    },
+    {
+      "id": "m4",
+      "kind": "request",
+      "from": "next",
+      "to": "db",
+      "title": "Save it and close matching gaps",
+      "section": "Add",
+      "source": "src/app/api/rates/route.ts:62-80, src/lib/store/rates.ts:202, src/lib/store/gaps.ts:86",
+      "method": "SQL",
+      "path": "INSERT INTO rate_overrides …; UPDATE gaps",
+      "ep": "upsert rate + resolve gaps",
+      "format": "none"
+    },
+    {
+      "id": "m4r",
+      "kind": "response",
+      "from": "db",
+      "to": "next",
+      "title": "Saved",
+      "section": "Add",
+      "source": "src/lib/store/rates.ts:202",
+      "status": "row",
+      "pair": "m4",
+      "format": "none"
+    },
+    {
+      "id": "m3r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Saved",
+      "section": "Add",
+      "source": "src/app/api/rates/route.ts:82",
+      "status": "200 OK",
+      "pair": "m3",
+      "body": {
+        "override": {
+          "id": 412,
+          "displayName": "Example Mall",
+          "source": "manual"
+        },
+        "gapsResolved": 1
+      }
+    }
+  ],
+  "facts": {
+    "data": [
+      {
+        "what": "Car park rates people have added, by hand or found with AI",
+        "where": "db",
+        "personal": "no",
+        "who": "Anyone can see every rate and add one; only someone with the admin secret can delete one",
+        "kept": "Until someone with the admin secret deletes it",
+        "source": "src/lib/db.ts:56-72, src/app/api/rates/route.ts:16-24"
+      },
+      {
+        "what": "Places people searched for that had no known rate (the place, postcode, position and how often)",
+        "where": "db",
+        "personal": "maybe",
+        "personalWhat": "A searched place can be someone's home address; it is stored without saying who searched",
+        "who": "Anyone can list them at /api/gaps and mark one resolved; there is no sign-in",
+        "kept": "No end: resolved ones are marked, not removed",
+        "source": "src/lib/db.ts:74-84, src/lib/store/gaps.ts:46-65, src/app/api/gaps/route.ts:5-23"
+      },
+      {
+        "what": "Last good copy of the HDB car park list and the mall rates",
+        "where": "db",
+        "personal": "no",
+        "who": "Only the server reads it, when data.gov.sg is unreachable",
+        "kept": "Replaced on each successful fetch",
+        "source": "src/lib/db.ts:86-92, src/lib/store/cache.ts:9-26"
+      },
+      {
+        "what": "One line per paid AI or search call: provider, model, tokens, estimated dollars",
+        "where": "next",
+        "personal": "no",
+        "who": "The server writes it; the owner's admin page on gtfoo.com reads it",
+        "kept": "The code doesn't remove old lines",
+        "source": "src/lib/usage.ts:1-50"
+      }
+    ],
+    "costs": [
+      {
+        "service": "llm",
+        "what": "An AI model reads web pages or pasted text to pull out a rate (Gemini first, then Claude or OpenAI if set up)",
+        "when": "When someone presses Look it up, or pastes a link or text to add a rate",
+        "limits": "Look it up: 10 per visitor an hour and 100 a day for everyone. Paste: 10 per visitor an hour and 60 a day",
+        "source": "src/lib/llm.ts:138, src/app/api/lookup/route.ts:32-33, src/app/api/extract/route.ts:13-14"
+      },
+      {
+        "service": "tavily",
+        "what": "A web search for the car park's rate page",
+        "when": "Each Look it up",
+        "limits": "Shares Look it up's limits: 10 per visitor an hour, 100 a day",
+        "source": "src/lib/websearch.ts:126-127, src/app/api/lookup/route.ts:32-33"
+      }
+    ],
+    "secrets": [
+      {
+        "name": "ONEMAP_EMAIL",
+        "for": "onemap",
+        "what": "The OneMap account the server signs in with (with ONEMAP_PASSWORD, or a ready ONEMAP_TOKEN)",
+        "where": "The server's environment",
+        "source": "src/lib/onemapAuth.ts:31-36"
+      },
+      {
+        "name": "ONEMAP_PASSWORD",
+        "for": "onemap",
+        "what": "That account's password",
+        "where": "The server's environment",
+        "source": "src/lib/onemapAuth.ts:35"
+      },
+      {
+        "name": "LTA_DATAMALL_KEY",
+        "for": "datamall",
+        "what": "The key for live lots at commercial car parks; without it they show no live lots",
+        "where": "The server's environment",
+        "source": "src/lib/sources/datamall.ts:45, src/lib/sources/datamall.ts:67-68"
+      },
+      {
+        "name": "TAVILY_API_KEY",
+        "for": "tavily",
+        "what": "The paid web search key",
+        "where": "The server's environment",
+        "source": "src/lib/websearch.ts:126-127"
+      },
+      {
+        "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+        "for": "llm",
+        "what": "The Gemini key, the first model tried",
+        "where": "The server's environment",
+        "source": "src/lib/llm.ts:42-45"
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "for": "llm",
+        "what": "The Claude key, if Claude is in the model chain (also used for a Claude web search)",
+        "where": "The server's environment",
+        "source": "src/lib/llm.ts:44, src/lib/websearch.ts:435"
+      },
+      {
+        "name": "OPENAI_API_KEY",
+        "for": "llm",
+        "what": "The OpenAI key, if OpenAI is in the model chain (also used for an OpenAI web search)",
+        "where": "The server's environment",
+        "source": "src/lib/llm.ts:45, src/lib/websearch.ts:313"
+      },
+      {
+        "name": "CARPARK_ADMIN_SECRET",
+        "for": "next",
+        "what": "The shared secret that allows deleting a rate; with none set, nobody can delete",
+        "where": "The server's environment",
+        "source": "src/lib/ratelimit.ts:56-63"
+      },
+      {
+        "name": "URA_ACCESS_KEY",
+        "for": "next",
+        "what": "URA's car park data, used by scripts and some rates (not drawn in this map)",
+        "where": "The server's environment",
+        "source": "src/lib/sources/ura.ts:25, src/lib/sources/ura.ts:32"
+      },
+      {
+        "name": "BRAVE_API_KEY",
+        "for": "next",
+        "what": "Brave Search, an optional fallback web search (not drawn in this map)",
+        "where": "The server's environment",
+        "source": "src/lib/websearch.ts:211"
+      }
+    ],
+    "failures": [
+      {
+        "service": "onemap",
+        "then": "If the place can't be looked up, the search fails with \"Upstream data source unavailable. Try again shortly.\" Suggestions while typing just stop appearing, and walking distances fall back to straight-line distances",
+        "source": "src/lib/search.ts:203-206, src/app/api/search/route.ts:72-77, src/app/api/suggest/route.ts:30-34, src/lib/search.ts:345-351"
+      },
+      {
+        "service": "datagov",
+        "then": "The car park list and mall rates come from the last good copy in the database, so search still works. With no saved copy, search fails. Live HDB lots go blank, and results show without them",
+        "source": "src/lib/search.ts:144-153, src/lib/search.ts:166-173, src/lib/search.ts:177-183"
+      },
+      {
+        "service": "datamall",
+        "then": "Commercial car parks show the last count fetched, or no live lots; the search still works",
+        "source": "src/lib/sources/datamall.ts:98-101"
+      },
+      {
+        "service": "tavily",
+        "then": "Look it up says \"Web lookup failed. Try again.\"; if another search provider is set up, it is tried first",
+        "source": "src/lib/websearch.ts:108, src/app/api/lookup/route.ts:75-80"
+      },
+      {
+        "service": "llm",
+        "then": "The next model in the chain is tried; if every one fails, Look it up says \"Web lookup failed. Try again.\" and pasting says \"Extraction failed. Try again.\"",
+        "source": "src/lib/llm.ts:138, src/app/api/lookup/route.ts:75-80, src/app/api/extract/route.ts:57-61"
+      }
+    ],
+    "access": [
+      {
+        "what": "The search page and GET /api/search",
+        "signin": "none",
+        "note": "Anyone can search",
+        "source": "src/app/api/search/route.ts:10"
+      },
+      {
+        "what": "GET /api/suggest",
+        "signin": "none",
+        "note": "Anyone; it asks OneMap on each keystroke after two letters",
+        "source": "src/app/api/suggest/route.ts:13-19"
+      },
+      {
+        "what": "POST /api/lookup (AI rate lookup)",
+        "signin": "none",
+        "note": "Anyone, within 10 an hour per visitor and 100 a day overall",
+        "source": "src/app/api/lookup/route.ts:9-42"
+      },
+      {
+        "what": "POST /api/extract (rate from a link or pasted text)",
+        "signin": "none",
+        "note": "Anyone, within 10 an hour per visitor and 60 a day overall",
+        "source": "src/app/api/extract/route.ts:9-22"
+      },
+      {
+        "what": "GET /api/rates and POST /api/rates",
+        "signin": "none",
+        "note": "Anyone can list every rate, and add or change one, up to 30 an hour per visitor",
+        "source": "src/app/api/rates/route.ts:16-27"
+      },
+      {
+        "what": "DELETE /api/rates",
+        "signin": "secret",
+        "note": "Needs the admin secret in an x-admin-secret header; the page never calls it",
+        "source": "src/app/api/rates/route.ts:85-98"
+      },
+      {
+        "what": "GET /api/gaps and POST /api/gaps",
+        "signin": "none",
+        "note": "Anyone can list the places people searched that had no rate, and mark one resolved; no limit",
+        "source": "src/app/api/gaps/route.ts:5-23"
+      }
+    ]
+  },
+  "choices": [
+    {
+      "topic": "Anyone can add a rate",
+      "decided": "Adding or changing a rate needs no sign-in; it is only slowed down, to 30 an hour per visitor",
+      "why": "Letting people add rates is the product. The limit only slows bulk vandalism, and a bad rate can be recovered from the nightly backups, so it is a throttle rather than a lock",
+      "whyFrom": "code",
+      "whySource": "src/app/api/rates/route.ts:21-23",
+      "instead": "",
+      "source": "src/app/api/rates/route.ts:20-27"
+    },
+    {
+      "topic": "Deleting needs a secret",
+      "decided": "Deleting a rate needs the admin secret; with no secret set, nobody can delete",
+      "why": "Delete is destructive and only used from a shell for maintenance. It once ran with no check, so anyone who found it could empty the store",
+      "whyFrom": "code",
+      "whySource": "src/app/api/rates/route.ts:86-89",
+      "instead": "",
+      "source": "src/app/api/rates/route.ts:85-98, src/lib/ratelimit.ts:56-63"
+    },
+    {
+      "topic": "Rate limits in memory",
+      "decided": "Limits are counted in the server's memory, not in the database",
+      "why": "The app runs as one process on one server, so there is nothing to share the counts with",
+      "whyFrom": "code",
+      "whySource": "src/lib/ratelimit.ts:6-8",
+      "instead": "A shared store, if it ever runs as more than one process",
+      "source": "src/lib/ratelimit.ts:14-41"
+    },
+    {
+      "topic": "AI lookup on request",
+      "decided": "The web search for a missing rate runs only when someone presses the button; it used to run by itself after every search with no rate",
+      "instead": "",
+      "source": "src/app/page.tsx:695"
+    },
+    {
+      "topic": "A chain of AI models",
+      "decided": "Rates are read by a list of models tried in order, from different companies (Gemini, then Claude, then OpenAI)",
+      "why": "When the free Gemini quota ran out, trying other Gemini models failed the same way; a fallback that can't leave its provider isn't a fallback",
+      "whyFrom": "code",
+      "whySource": "src/lib/llm.ts:29-33",
+      "instead": "Several models from one provider, which share one quota",
+      "source": "src/lib/llm.ts:24-37"
+    },
+    {
+      "topic": "Search separate from the AI",
+      "decided": "A search service (Tavily) finds the pages, and the AI only reads them",
+      "why": "Gemini's own Google search needs a paid project; a dedicated search API works on the free tier",
+      "whyFrom": "code",
+      "whySource": "src/lib/websearch.ts:4-6",
+      "instead": "Gemini's built-in Google Search grounding",
+      "source": "src/lib/websearch.ts:126-127"
+    },
+    {
+      "topic": "A second search provider",
+      "decided": "Web search can fall back to another provider when the first fails",
+      "why": "Until 2026-08-18 there was one provider, and when its quota ran out the whole feature disappeared",
+      "whyFrom": "code",
+      "whySource": "src/lib/websearch.ts:15-18",
+      "instead": "",
+      "source": "src/lib/websearch.ts:46-51"
+    },
+    {
+      "topic": "A saved copy of public data",
+      "decided": "The car park list and mall rates are saved in the database and used when data.gov.sg fails",
+      "why": "So a data.gov.sg rate limit or outage gives slightly old data instead of a failed search",
+      "whyFrom": "code",
+      "whySource": "src/lib/store/cache.ts:3-7",
+      "instead": "",
+      "source": "src/lib/search.ts:144-153"
+    },
+    {
+      "topic": "Car park list refreshed daily",
+      "decided": "The 2,268-row HDB car park list is fetched at most once a day",
+      "why": "It changes about monthly, so fetching it on every search would be wasteful",
+      "whyFrom": "code",
+      "whySource": "src/lib/search.ts:125-129",
+      "instead": "",
+      "source": "src/lib/search.ts:135-138"
+    },
+    {
+      "topic": "Quiet suggestions",
+      "decided": "If address suggestions fail, the box just shows none, with no error",
+      "why": "Suggestions are an extra; people shouldn't see an error for something they didn't ask for",
+      "whyFrom": "code",
+      "whySource": "src/app/api/suggest/route.ts:31-33",
+      "instead": "",
+      "source": "src/app/api/suggest/route.ts:30-34"
+    },
+    {
+      "topic": "Walking distance can fall back",
+      "decided": "If a walking route can't be fetched, that car park uses a straight-line distance instead",
+      "why": "A failed route request used to fail the whole search",
+      "whyFrom": "code",
+      "whySource": "src/lib/search.ts:345-347",
+      "instead": "",
+      "source": "src/lib/search.ts:348-351"
+    }
+  ]
+}

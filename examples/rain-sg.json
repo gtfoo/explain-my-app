@@ -1,0 +1,930 @@
+{
+  "version": 1,
+  "title": "rain-sg: how it works",
+  "summary": "Generated with the sequence-demo-map skill. A Next.js app that forecasts rain in Singapore for the next two hours: a 5-minute poller stores data.gov.sg readings on disk, and the forecast is computed from disk on each request, so page loads never call an outside API for weather.",
+  "repo": "https://github.com/gtfoo/rain-sg",
+  "ref": "5abf5d0fd16088bddcad14f22971f0de179d9254",
+  "groups": [
+    {
+      "id": "app",
+      "label": "rain-sg (one Next.js server)"
+    }
+  ],
+  "participants": [
+    {
+      "id": "you",
+      "name": "You",
+      "sub": "Anyone in Singapore",
+      "color": "slate"
+    },
+    {
+      "id": "ops",
+      "name": "Operator",
+      "sub": "On the server",
+      "color": "slate"
+    },
+    {
+      "id": "timer",
+      "name": "systemd timer",
+      "sub": "every 5 minutes",
+      "color": "slate",
+      "group": "app",
+      "checklist": [
+        "curl -fsS http://127.0.0.1:3004/api/poll"
+      ]
+    },
+    {
+      "id": "page",
+      "name": "Browser",
+      "sub": "src/app/page.tsx",
+      "color": "blue",
+      "group": "app"
+    },
+    {
+      "id": "next",
+      "name": "Next.js server",
+      "sub": "API routes, port 3004",
+      "color": "teal",
+      "group": "app",
+      "checklist": [
+        "/api/forecast reads only from disk",
+        "/api/poll and /api/backfill are loopback-only",
+        "OneMap token stays here"
+      ]
+    },
+    {
+      "id": "disk",
+      "name": "Disk",
+      "sub": "DATA_DIR: raw, verification",
+      "color": "amber",
+      "group": "app"
+    },
+    {
+      "id": "onemap",
+      "name": "OneMap",
+      "sub": "Search + geocoding",
+      "color": "pink"
+    },
+    {
+      "id": "datagov",
+      "name": "data.gov.sg",
+      "sub": "Real-time weather API",
+      "color": "violet"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "fresh",
+      "question": "Fresh observations?",
+      "options": [
+        {
+          "id": "ok",
+          "label": "Fresh",
+          "guard": "under 60 minutes old",
+          "tone": "ok",
+          "desc": "The forecast is computed and returned."
+        },
+        {
+          "id": "no",
+          "label": "Stale or none",
+          "guard": "503 / 422",
+          "tone": "bad",
+          "desc": "The route says why instead of guessing."
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "f1",
+      "kind": "divider",
+      "title": "Check whether it will rain where you are",
+      "note": "Search a place (or use your location), then get the chance of rain over the next two hours, computed only from what's already stored on disk."
+    },
+    {
+      "id": "s1",
+      "kind": "async",
+      "from": "you",
+      "to": "page",
+      "title": "Type a place",
+      "section": "Find the place",
+      "source": "src/app/page.tsx:283",
+      "ui": true,
+      "method": "User action",
+      "path": "types into the search box",
+      "ep": "types 'tampines'",
+      "format": "fields",
+      "body": [
+        [
+          "Search",
+          "tampines"
+        ]
+      ]
+    },
+    {
+      "id": "s2",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Search places",
+      "section": "Find the place",
+      "source": "src/app/page.tsx:174-185, src/app/api/search/route.ts:11-13",
+      "method": "GET",
+      "path": "/api/search?q=tampines",
+      "format": "none",
+      "note": "Sent 250 ms after typing stops. The browser never talks to OneMap and never holds its token."
+    },
+    {
+      "id": "s3",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Get a token (when the cached one is near expiry)",
+      "section": "Find the place",
+      "source": "src/lib/onemap.ts:25-49",
+      "method": "POST",
+      "path": "https://www.onemap.gov.sg/api/auth/post/getToken",
+      "ep": "POST onemap getToken",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "email": "ONEMAP_EMAIL",
+        "password": "ONEMAP_PASSWORD"
+      },
+      "note": "Skipped when ONEMAP_TOKEN is set or a cached token is still good; concurrent callers share one request. The response body is never logged because it can echo the credentials."
+    },
+    {
+      "id": "s3r",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Access token",
+      "section": "Find the place",
+      "source": "src/lib/onemap.ts:50-60",
+      "status": "200 OK",
+      "pair": "s3",
+      "body": {
+        "access_token": "eyJ…",
+        "expiry_timestamp": "1764830000"
+      }
+    },
+    {
+      "id": "s4",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Search",
+      "section": "Find the place",
+      "source": "src/lib/onemap.ts:104-113",
+      "method": "GET",
+      "path": "https://www.onemap.gov.sg/api/common/elastic/search?searchVal=tampines&returnGeom=Y&getAddrDetails=Y&pageNum=1",
+      "ep": "GET onemap elastic/search",
+      "headers": {
+        "Authorization": "eyJ…"
+      },
+      "format": "none",
+      "note": "If nothing matches, it retries once with a corrected spelling."
+    },
+    {
+      "id": "s4r",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Matches",
+      "section": "Find the place",
+      "source": "src/lib/onemap.ts:114-118",
+      "status": "200 OK",
+      "pair": "s4",
+      "body": {
+        "found": 3,
+        "results": [
+          {
+            "SEARCHVAL": "TAMPINES MRT STATION",
+            "LATITUDE": "1.354",
+            "LONGITUDE": "103.945",
+            "POSTAL": "529536"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s2r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Places in Singapore",
+      "section": "Find the place",
+      "source": "src/app/api/search/route.ts:16-20",
+      "status": "200 OK",
+      "pair": "s2",
+      "body": {
+        "results": [
+          {
+            "name": "Tampines MRT Station",
+            "address": "…",
+            "postal": "529536",
+            "lat": 1.354,
+            "lon": 103.945
+          }
+        ]
+      },
+      "note": "Anything outside Singapore is dropped: there are no gauges there."
+    },
+    {
+      "id": "s5",
+      "kind": "async",
+      "from": "you",
+      "to": "page",
+      "title": "Pick a place",
+      "section": "Forecast",
+      "source": "src/app/page.tsx:291, src/app/page.tsx:252-257",
+      "ui": true,
+      "method": "User action",
+      "path": "taps a result",
+      "ep": "taps a result",
+      "format": "fields",
+      "body": [
+        [
+          "Place",
+          "Tampines MRT Station"
+        ]
+      ]
+    },
+    {
+      "id": "s6",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Get the forecast",
+      "section": "Forecast",
+      "source": "src/app/page.tsx:149, src/app/api/forecast/route.ts:22-33",
+      "method": "GET",
+      "path": "/api/forecast?lat=1.354&lon=103.945",
+      "format": "none",
+      "note": "Never calls data.gov.sg: a page load can't wait on an upstream API or hit its rate limit."
+    },
+    {
+      "id": "s7",
+      "kind": "request",
+      "from": "next",
+      "to": "disk",
+      "title": "Read the last hour of stored readings",
+      "section": "Forecast",
+      "source": "src/app/api/forecast/route.ts:35, src/lib/observations.ts:55-58, src/lib/store.ts:71-86",
+      "method": "Read",
+      "path": "DATA_DIR/raw/<endpoint>_<slot>.json.gz",
+      "ep": "read 15-minute slots",
+      "format": "fields",
+      "body": [
+        [
+          "Slots",
+          "the newest 4 to 8 per endpoint"
+        ],
+        [
+          "Each slot",
+          "gzipped JSON, as the poller saved it"
+        ]
+      ],
+      "note": "Each slot is placed by its own timestamp, so a missing slot leaves a gap instead of shifting the history."
+    },
+    {
+      "id": "s7r",
+      "kind": "response",
+      "from": "disk",
+      "to": "next",
+      "title": "Stations, rain, wind, area forecasts",
+      "section": "Forecast",
+      "source": "src/lib/observations.ts:55",
+      "status": "files",
+      "pair": "s7",
+      "format": "fields",
+      "body": [
+        [
+          "Observed at",
+          "2026-12-01T14:45:00+08:00"
+        ],
+        [
+          "Age",
+          "7 minutes"
+        ]
+      ]
+    },
+    {
+      "id": "s8",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Chance of rain",
+      "section": "Forecast",
+      "source": "src/app/api/forecast/route.ts:59-121",
+      "alt": {
+        "d": "fresh",
+        "o": "ok"
+      },
+      "status": "200 OK",
+      "pair": "s6",
+      "body": {
+        "p": [
+          0.12,
+          0.18,
+          0.22,
+          0.25,
+          0.27,
+          0.28,
+          0.3,
+          0.31
+        ],
+        "cum": [
+          0.12,
+          0.27,
+          0.41,
+          0.52
+        ],
+        "upwind": {
+          "km": 6.2,
+          "bearing": "NE"
+        },
+        "clearing": null,
+        "rainingNow": false,
+        "nearestKm": 1.4,
+        "observedAt": "2026-12-01T14:45:00+08:00",
+        "ageMinutes": 7,
+        "missingLags": [],
+        "calibrated": false
+      },
+      "illustrative": true,
+      "note": "The model (src/model/model.json) blends nearby gauges, nudged by what's happening upwind. All of it runs in this request; nothing else is called."
+    },
+    {
+      "id": "s9",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "Can't forecast",
+      "section": "Forecast",
+      "source": "src/app/api/forecast/route.ts:28-32, src/app/api/forecast/route.ts:44-57",
+      "alt": {
+        "d": "fresh",
+        "o": "no"
+      },
+      "status": "503",
+      "pair": "s6",
+      "body": {
+        "error": "Observations are 72 minutes old — too stale to forecast from."
+      },
+      "note": "Also 422 outside Singapore. The page shows the route's own message rather than a generic one."
+    },
+    {
+      "id": "s10",
+      "kind": "async",
+      "from": "page",
+      "to": "you",
+      "title": "Show it",
+      "section": "Forecast",
+      "source": "src/app/page.tsx:157-170",
+      "ui": true,
+      "method": "Screen",
+      "path": "forecast card",
+      "ep": "forecast card",
+      "format": "fields",
+      "body": [
+        [
+          "Card",
+          "Chance of rain by 30, 60, 90, 120 minutes"
+        ]
+      ]
+    },
+    {
+      "id": "s11",
+      "kind": "async",
+      "from": "you",
+      "to": "page",
+      "title": "Or: use my location",
+      "section": "My location",
+      "source": "src/app/page.tsx:287, src/app/page.tsx:194-207",
+      "ui": true,
+      "method": "User action",
+      "path": "taps Use my location",
+      "ep": "Use my location",
+      "format": "fields",
+      "body": [
+        [
+          "Browser",
+          "asks for permission, then gives a GPS position"
+        ]
+      ],
+      "note": "The forecast for the GPS point starts straight away (the same request as above); naming the place is a second request that doesn't hold it up."
+    },
+    {
+      "id": "s12",
+      "kind": "request",
+      "from": "page",
+      "to": "next",
+      "title": "Name this spot",
+      "section": "My location",
+      "source": "src/app/page.tsx:213, src/app/api/reverse/route.ts:13-25",
+      "method": "GET",
+      "path": "/api/reverse?lat=1.3521&lon=103.8198",
+      "format": "none"
+    },
+    {
+      "id": "s13",
+      "kind": "request",
+      "from": "next",
+      "to": "onemap",
+      "title": "Reverse geocode",
+      "section": "My location",
+      "source": "src/lib/onemap.ts:148-156",
+      "method": "GET",
+      "path": "https://www.onemap.gov.sg/api/public/revgeocode?location=1.3521,103.8198&buffer=500&addressType=All&otherFeatures=N",
+      "ep": "GET onemap revgeocode",
+      "headers": {
+        "Authorization": "eyJ…"
+      },
+      "format": "none"
+    },
+    {
+      "id": "s13r",
+      "kind": "response",
+      "from": "onemap",
+      "to": "next",
+      "title": "Nearest building",
+      "section": "My location",
+      "source": "src/lib/onemap.ts:158-160",
+      "status": "200 OK",
+      "pair": "s13",
+      "body": {
+        "GeocodeInfo": [
+          {
+            "BUILDINGNAME": "BISHAN PARK",
+            "ROAD": "BISHAN ROAD"
+          }
+        ]
+      },
+      "illustrative": true
+    },
+    {
+      "id": "s12r",
+      "kind": "response",
+      "from": "next",
+      "to": "page",
+      "title": "A name, or nothing",
+      "section": "My location",
+      "source": "src/app/api/reverse/route.ts:22-31",
+      "status": "200 OK",
+      "pair": "s12",
+      "body": {
+        "name": "Bishan Park"
+      },
+      "note": "Failures answer 200 with name null: the name is decoration and must never look like the forecast failed."
+    },
+    {
+      "id": "f2",
+      "kind": "divider",
+      "title": "Poll the weather every 5 minutes",
+      "note": "A systemd timer calls a loopback-only endpoint, which fetches the latest readings and stores them; this is the only path that calls data.gov.sg live."
+    },
+    {
+      "id": "p1",
+      "kind": "request",
+      "from": "timer",
+      "to": "next",
+      "title": "Poll",
+      "section": "Fetch",
+      "source": "src/app/api/poll/route.ts:1-13, src/app/api/poll/route.ts:86-89",
+      "method": "GET",
+      "path": "http://127.0.0.1:3004/api/poll",
+      "ep": "curl GET /api/poll",
+      "format": "none",
+      "note": "Every 5 minutes. Anything not from loopback gets a 404."
+    },
+    {
+      "id": "p2",
+      "kind": "request",
+      "from": "next",
+      "to": "datagov",
+      "title": "Latest readings, for each of 4 endpoints",
+      "section": "Fetch",
+      "source": "src/app/api/poll/route.ts:106-108, src/lib/datagov.ts:151-175, src/lib/datagov.ts:120-127",
+      "method": "GET",
+      "path": "https://api-open.data.gov.sg/v2/real-time/api/rainfall",
+      "ep": "GET real-time/api/{rainfall, wind-speed, wind-direction, two-hr-forecast}",
+      "headers": {
+        "x-api-key": "DATAGOV_API_KEY"
+      },
+      "format": "none",
+      "note": "Follows pagination. A 429 or 5xx backs off and retries (up to about 30 s) rather than dropping the poll. Without a key it still works, just slower."
+    },
+    {
+      "id": "p2r",
+      "kind": "response",
+      "from": "datagov",
+      "to": "next",
+      "title": "Readings",
+      "section": "Fetch",
+      "source": "src/lib/datagov.ts:127-133",
+      "status": "200 OK",
+      "pair": "p2",
+      "body": {
+        "code": 0,
+        "data": {
+          "stations": [
+            {
+              "id": "S77",
+              "name": "Alexandra Road",
+              "location": {
+                "latitude": 1.2937,
+                "longitude": 103.8125
+              }
+            }
+          ],
+          "readings": [
+            {
+              "timestamp": "2026-12-01T14:45:00+08:00",
+              "data": [
+                {
+                  "stationId": "S77",
+                  "value": 0.2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "illustrative": true
+    },
+    {
+      "id": "p3",
+      "kind": "request",
+      "from": "next",
+      "to": "disk",
+      "title": "Read this 15-minute slot",
+      "section": "Store",
+      "source": "src/app/api/poll/route.ts:114-130",
+      "method": "Read",
+      "path": "DATA_DIR/raw/rainfall_<slot>.json.gz",
+      "ep": "read slot",
+      "format": "none",
+      "note": "Three polls land in each 15-minute slot; each adds a 5-minute reading. If merging adds nothing, the write is skipped."
+    },
+    {
+      "id": "p3r",
+      "kind": "response",
+      "from": "disk",
+      "to": "next",
+      "title": "The slot so far (or nothing)",
+      "section": "Store",
+      "source": "src/lib/store.ts:71-79",
+      "status": "file",
+      "pair": "p3",
+      "format": "none"
+    },
+    {
+      "id": "p4",
+      "kind": "async",
+      "from": "next",
+      "to": "disk",
+      "title": "Save the merged slot",
+      "section": "Store",
+      "source": "src/app/api/poll/route.ts:126, src/app/api/poll/route.ts:138, src/lib/store.ts:55-60",
+      "method": "Write",
+      "path": "DATA_DIR/raw/rainfall_<slot>.json.gz",
+      "ep": "write slot (atomic)",
+      "format": "fields",
+      "body": [
+        [
+          "Write",
+          "gzipped, via a temp file and rename"
+        ]
+      ]
+    },
+    {
+      "id": "p5",
+      "kind": "async",
+      "from": "next",
+      "to": "disk",
+      "title": "Log what we'd forecast now",
+      "section": "Record",
+      "source": "src/app/api/poll/route.ts:64-84, src/app/api/poll/route.ts:149-157, src/lib/store.ts:136-141",
+      "method": "Append",
+      "path": "DATA_DIR/verification/<day>.jsonl",
+      "ep": "append verification rows",
+      "format": "fields",
+      "body": [
+        [
+          "Row",
+          "issued, stationId, seq, p (8 per-window chances)"
+        ]
+      ],
+      "note": "Written by the poller, not by page views, so the accuracy log isn't biased toward when and where people look."
+    },
+    {
+      "id": "p6",
+      "kind": "async",
+      "from": "next",
+      "to": "disk",
+      "title": "Prune raw slots older than 30 days",
+      "section": "Record",
+      "source": "src/app/api/poll/route.ts:161, src/lib/store.ts:145",
+      "method": "Delete",
+      "path": "DATA_DIR/raw/*_<old>.json.gz",
+      "ep": "prune > 30 days",
+      "format": "none"
+    },
+    {
+      "id": "p1r",
+      "kind": "response",
+      "from": "next",
+      "to": "timer",
+      "title": "Summary",
+      "section": "Record",
+      "source": "src/app/api/poll/route.ts:163-178",
+      "status": "200 OK",
+      "pair": "p1",
+      "body": {
+        "ok": true,
+        "wrote": 4,
+        "failed": 0,
+        "pruned": 0,
+        "ms": 2140,
+        "recorded": 64,
+        "endpoints": {
+          "rainfall": "20261201T1445 merged (8.1 KB)"
+        }
+      },
+      "note": "503 if every endpoint failed, so the timer's curl -f puts it in the journal."
+    },
+    {
+      "id": "f3",
+      "kind": "divider",
+      "title": "Backfill after a gap",
+      "note": "Run by hand on the server after downtime: fetches whole days from the archive and repairs thin or missing slots."
+    },
+    {
+      "id": "b1",
+      "kind": "request",
+      "from": "ops",
+      "to": "next",
+      "title": "Backfill the last N hours",
+      "section": "Backfill",
+      "source": "src/app/api/backfill/route.ts:39-45",
+      "method": "GET",
+      "path": "http://127.0.0.1:3004/api/backfill?hours=26",
+      "ep": "GET /api/backfill?hours=26",
+      "format": "none",
+      "note": "Loopback only, and never triggered by the timer."
+    },
+    {
+      "id": "b2",
+      "kind": "request",
+      "from": "next",
+      "to": "datagov",
+      "title": "Whole-day archive, per endpoint",
+      "section": "Backfill",
+      "source": "src/app/api/backfill/route.ts:50-64",
+      "method": "GET",
+      "path": "https://api-open.data.gov.sg/v2/real-time/api/rainfall?date=2026-11-30",
+      "ep": "GET …?date= (each day the window touches)",
+      "headers": {
+        "x-api-key": "DATAGOV_API_KEY"
+      },
+      "format": "none"
+    },
+    {
+      "id": "b2r",
+      "kind": "response",
+      "from": "datagov",
+      "to": "next",
+      "title": "Every reading that day",
+      "section": "Backfill",
+      "source": "src/lib/datagov.ts:151-175",
+      "status": "200 OK",
+      "pair": "b2",
+      "format": "fields",
+      "body": [
+        [
+          "Pages",
+          "up to 400, followed by paginationToken"
+        ]
+      ]
+    },
+    {
+      "id": "b3",
+      "kind": "async",
+      "from": "next",
+      "to": "disk",
+      "title": "Merge into slots that gain something",
+      "section": "Backfill",
+      "source": "src/app/api/backfill/route.ts:91-104",
+      "method": "Write",
+      "path": "DATA_DIR/raw/<endpoint>_<slot>.json.gz",
+      "ep": "merge + write",
+      "format": "fields",
+      "body": [
+        [
+          "Rule",
+          "write only when coverage goes up: live data is kept, the archive fills in"
+        ]
+      ]
+    },
+    {
+      "id": "b1r",
+      "kind": "response",
+      "from": "next",
+      "to": "ops",
+      "title": "Written and healed counts",
+      "section": "Backfill",
+      "source": "src/app/api/backfill/route.ts:111",
+      "status": "200 OK",
+      "pair": "b1",
+      "body": {
+        "ok": true,
+        "hours": 26,
+        "wrote": 212,
+        "endpoints": {
+          "rainfall": "96 written, 40 healed, 104 seen"
+        }
+      },
+      "illustrative": true
+    }
+  ],
+  "facts": {
+    "data": [
+      {
+        "what": "Raw weather readings from data.gov.sg, every 5 minutes",
+        "where": "disk",
+        "personal": "no",
+        "who": "Only the server reads them, to make forecasts",
+        "kept": "30 days: the app deletes older ones itself, on every poll",
+        "source": "src/lib/store.ts:55-61, src/lib/store.ts:144-160, src/app/api/poll/route.ts:159-161"
+      },
+      {
+        "what": "Each forecast the app made, for all 88 rain gauges every 15 minutes, to check later how good it was. It is written whether or not anyone asked, so it holds no trace of who asked for what",
+        "where": "disk",
+        "personal": "no",
+        "who": "Only the server and the operator's scoring scripts",
+        "kept": "Never deleted (about 230 MB a year, by the code's own estimate)",
+        "source": "src/lib/store.ts:95-142, src/app/api/poll/route.ts:51-58"
+      }
+    ],
+    "costs": [],
+    "secrets": [
+      {
+        "name": "ONEMAP_EMAIL",
+        "for": "onemap",
+        "what": "The OneMap account the server signs in with (with ONEMAP_PASSWORD, or a ready ONEMAP_TOKEN)",
+        "where": "The server's environment",
+        "source": "src/lib/onemap.ts:26-30"
+      },
+      {
+        "name": "ONEMAP_PASSWORD",
+        "for": "onemap",
+        "what": "That account's password",
+        "where": "The server's environment",
+        "source": "src/lib/onemap.ts:30"
+      },
+      {
+        "name": "DATAGOV_API_KEY",
+        "for": "datagov",
+        "what": "A data.gov.sg key for a higher request limit; without it the weather calls still work, at a lower request limit",
+        "where": "The server's environment",
+        "source": "src/lib/datagov.ts:120-125"
+      }
+    ],
+    "failures": [
+      {
+        "service": "datagov",
+        "then": "The 5-minute poll records the failure and tries again next time. Forecasts keep using the last readings for up to an hour; after that the page says the observations are too old to forecast from",
+        "source": "src/app/api/poll/route.ts:143-146, src/app/api/forecast/route.ts:44-56"
+      },
+      {
+        "service": "onemap",
+        "then": "Searching for a place says \"Search is unavailable right now.\"; using your location still forecasts, just without a place name",
+        "source": "src/app/api/search/route.ts:21-26, src/app/api/reverse/route.ts:24-31"
+      }
+    ],
+    "access": [
+      {
+        "what": "The page, GET /api/forecast, /api/search and /api/reverse",
+        "signin": "none",
+        "note": "Anyone can use them. People never sign in to anything; only the app itself signs in to OneMap",
+        "source": "src/app/api/forecast/route.ts:22, src/app/api/search/route.ts:11, src/app/api/reverse/route.ts:13"
+      },
+      {
+        "what": "GET /api/poll (the 5-minute timer)",
+        "signin": "local",
+        "note": "Meant to answer only the server itself; anyone else gets \"Not found\"",
+        "source": "src/app/api/poll/route.ts:31-47, src/app/api/poll/route.ts:86-88"
+      },
+      {
+        "what": "GET /api/backfill (run by hand after downtime)",
+        "signin": "local",
+        "note": "Meant to answer only the server itself, run by hand after downtime. Same check as the poll",
+        "source": "src/app/api/backfill/route.ts:29, src/app/api/backfill/route.ts:39-40"
+      }
+    ]
+  },
+  "choices": [
+    {
+      "topic": "Data outside the app",
+      "decided": "Everything the app stores goes in a folder set by DATA_DIR, and the app refuses to start without it",
+      "why": "With a default inside the app's own folder, the app would start, look healthy and serve nothing",
+      "whyFrom": "code",
+      "whySource": "src/lib/store.ts:4-9",
+      "instead": "A default folder inside the app",
+      "source": "src/lib/store.ts:14-24"
+    },
+    {
+      "topic": "The poller is a web address",
+      "decided": "The 5-minute weather poll is a page on the app that a timer calls, not a separate script",
+      "why": "A separate script would not be shipped in the built app and would silently not exist in production; this way also avoids starting a 40-50 MB program 288 times a day on a 1 GB server",
+      "whyFrom": "code",
+      "whySource": "src/app/api/poll/route.ts:7-13",
+      "instead": "A script the timer runs directly",
+      "source": "src/app/api/poll/route.ts:86-88"
+    },
+    {
+      "topic": "No forecast from old readings",
+      "decided": "If the newest readings are over an hour old, the app says so instead of forecasting",
+      "why": "A forecast built on hour-old observations is worse than no answer, and nothing on the card would say so",
+      "whyFrom": "code",
+      "whySource": "src/app/api/forecast/route.ts:36-39",
+      "instead": "",
+      "source": "src/app/api/forecast/route.ts:44-50"
+    },
+    {
+      "topic": "Singapore only",
+      "decided": "Places outside Singapore are left out of search results",
+      "why": "There are no rain gauges there, so a forecast would be a guess presented as an observation",
+      "whyFrom": "code",
+      "whySource": "src/app/api/search/route.ts:17-18",
+      "instead": "",
+      "source": "src/app/api/search/route.ts:19"
+    },
+    {
+      "topic": "Raw readings kept 30 days",
+      "decided": "Raw readings are deleted after 30 days",
+      "why": "They are kept only to re-read after a format change, and older days can be downloaded again",
+      "whyFrom": "code",
+      "whySource": "src/app/api/poll/route.ts:159-160",
+      "instead": "",
+      "source": "src/app/api/poll/route.ts:161"
+    },
+    {
+      "topic": "Forecast records kept for good",
+      "decided": "Every forecast is kept, one compact row per gauge, to check accuracy later",
+      "why": "Written every 15 minutes for 88 gauges and never pruned, the obvious format would take about 900 MB a year on a disk shared by six apps; this one takes about 230 MB",
+      "whyFrom": "code",
+      "whySource": "src/lib/store.ts:124-131",
+      "instead": "One row per gauge and lead time, with decimals",
+      "source": "src/lib/store.ts:136-142"
+    },
+    {
+      "topic": "Works without a data.gov.sg key",
+      "decided": "The weather calls work without a key, just at a lower request limit",
+      "why": "So development works before a key exists, and a changed key slows the app down instead of breaking it",
+      "whyFrom": "code",
+      "whySource": "src/lib/datagov.ts:122-124",
+      "instead": "",
+      "source": "src/lib/datagov.ts:121-125"
+    },
+    {
+      "topic": "Place name is optional",
+      "decided": "If the place name for your location can't be found, the forecast still shows, without a name",
+      "why": "The name is cosmetic; an error there would look like the forecast had failed",
+      "whyFrom": "code",
+      "whySource": "src/app/api/reverse/route.ts:28-30",
+      "instead": "",
+      "source": "src/app/api/reverse/route.ts:26-31"
+    },
+    {
+      "topic": "An accuracy log that ignores who asked",
+      "decided": "The record of forecasts is written by the 5-minute poll for every gauge, not when someone asks for a forecast",
+      "why": "A log driven by people's requests is a biased sample: it over-represents where people live and when they look, so it would describe the audience rather than the model",
+      "whyFrom": "code",
+      "whySource": "src/app/api/poll/route.ts:54-58",
+      "instead": "Logging each forecast someone asked for",
+      "source": "src/app/api/poll/route.ts:150-152"
+    },
+    {
+      "topic": "Internal pages say \"not found\"",
+      "decided": "The poll and backfill pages answer anyone else with \"Not found\", not \"Forbidden\"",
+      "why": "So a scanner isn't told the page exists",
+      "whyFrom": "code",
+      "whySource": "src/app/api/poll/route.ts:35-36",
+      "instead": "Forbidden (403)",
+      "source": "src/app/api/poll/route.ts:86-88"
+    },
+    {
+      "topic": "Uncalibrated, and says so",
+      "decided": "Until there is enough history to check them, the page labels its rain chances \"Estimates uncalibrated\"",
+      "why": "The forecast record exists so the app can eventually say \"when we said 70%, it rained 68% of the time\" instead of shipping uncalibrated numbers indefinitely",
+      "whyFrom": "code",
+      "whySource": "src/lib/store.ts:98-102",
+      "instead": "",
+      "source": "src/app/page.tsx:354"
+    }
+  ]
+}
