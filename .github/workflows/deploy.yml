@@ -82,7 +82,7 @@ jobs:
         run: |
           # --delete keeps the box identical to the build; nothing under out/ is state.
           rsync -az --delete -e ssh out/ "droplet:$APP_DIR/out/"
-          echo "shipped $(find out -type f | wc -l) file(s) to $APP_DIR/out/"
+          echo "shipped the build to the app directory"
 
       # The address answers only once the droplet agent has added the Caddy block,
       # which waits for the first deploy. Until then this says so and skips; set the
@@ -103,7 +103,9 @@ jobs:
           [ "$code" = 200 ] || { echo "not serving 200"; exit 1; }
           # A 200 from Caddy's default or a stale copy would pass a status check; the bytes cannot.
           [ "$(sha256sum < served.html)" = "$(sha256sum < out/index.html)" ] || { echo "served page differs from this build"; exit 1; }
-          echo "served page matches this build ($(wc -c < served.html) bytes)"
+          # No byte counts or other numbers from the build in this log: GitHub masks secret
+          # values wherever they appear, and a short secret masked inside a number gives it away.
+          echo "served page matches this build"
           code=$(curl -s -o served-skill.md -w '%{http_code}' "${URL}skill/SKILL.md")
           [ "$code" = 200 ] || { echo "skill/SKILL.md -> $code"; exit 1; }
           [ "$(sha256sum < served-skill.md)" = "$(sha256sum < out/skill/SKILL.md)" ] || { echo "served skill differs from this build"; exit 1; }

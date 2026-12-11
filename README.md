@@ -1,5 +1,7 @@
 # Explain My App
 
+**Live:** https://explain-my-app.gtfoo.com
+
 See what your app does, in plain words, from a map your coding agent writes.
 
 Your agent (Claude Code, Codex, …) reads your repo with the skill in [`skill/`](skill/SKILL.md) and writes a JSON map. Open the page, press **Add a map…**, and you get:

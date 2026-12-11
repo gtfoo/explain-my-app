@@ -123,6 +123,9 @@ page must not let anyone read it as one.
 - Accounts and server-side projects (needed by view 4) come later, and only
   after the droplet agent agrees how (routes on Sequence Demo's API, or another
   box). Do not start a server process for this app.
+- **Live since 2026-12-11** at https://explain-my-app.gtfoo.com, served by Caddy's
+  `file_server` with `no-cache`. A strong file ETag (not a weak `W/` one) confirms
+  from outside that no process sits behind the host.
 - **Allocated 2026-12-05** (`INFRA.md` row): `explain-my-app.gtfoo.com`,
   static, no port, dev block **4000-09**. Serve the local preview on 4000
   (`python3 -m http.server 4000 --bind 127.0.0.1 --directory out`); any other

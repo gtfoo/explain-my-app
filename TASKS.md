@@ -7,12 +7,8 @@ letter or a conversation, and a bare task strands the why.
 
 ## Open
 
-- [ ] **Go live**: first deploy lands → tell the droplet agent → it adds the Caddy
-      block (`no-cache`, `import applog explain-my-app`) → set the repository
-      variable `SITE_LIVE=true` and re-run the workflow, so it checks the live page.
-      `from: MAIL-ARCHIVE.md — all three letters answered: case 3, key installed, secrets set, 2026-12-08`
-- [ ] **Ring the sequence-demo session that `skill/` is stable**, once
-      explain-my-app.gtfoo.com is live (the handover links it, and Sequence Demo
+- [ ] **Ring the sequence-demo session that `skill/` is stable**: the site is now
+      live, so this can go once the owner is happy with the skill (the handover links it, and Sequence Demo
       serves the same file).
       `from: MAIL-ARCHIVE.md — re facts and choices: compatible; keep the skill identical, yours is the master, 2026-12-05`
 - [ ] **Server-side projects for What changed** (one repo, many map versions,
@@ -36,6 +32,10 @@ letter or a conversation, and a bare task strands the why.
       `from: MAIL-ARCHIVE.md — Sent — carpark / rain-sg: I mapped … for a public explainer, 2026-12-05`
 
 ## Done
+
+- [x] **Live** at https://explain-my-app.gtfoo.com (2026-12-11): Caddy block in, `SITE_LIVE=true`,
+      and the workflow's byte comparison passes for `index.html` and `skill/SKILL.md`.
+      `from: MAIL-ARCHIVE.md — the droplet agent's go-live letter, 2026-12-11`
 
 - [x] **First commit, public repo, first push** (2026-12-08): https://github.com/gtfoo/explain-my-app
       `from: owner · 2026-12-08, "go ahead, make it public and push"`
