@@ -815,13 +815,13 @@
       {
         "what": "GET /api/poll (the 5-minute timer)",
         "signin": "local",
-        "note": "Meant to answer only the server itself; anyone else gets \"Not found\"",
+        "note": "Meant to answer only the server itself; anyone else gets \"Not found\". The check lets a request through when it can't see the caller's address, which is how the server's own timer gets in, and otherwise reads the X-Real-IP header, which a caller can set. In Next.js 16, which this app uses, a request carries no address of its own, so this code alone doesn't keep outsiders out: that is left to the web server in front of the app",
         "source": "src/app/api/poll/route.ts:31-47, src/app/api/poll/route.ts:86-88"
       },
       {
         "what": "GET /api/backfill (run by hand after downtime)",
         "signin": "local",
-        "note": "Meant to answer only the server itself, run by hand after downtime. Same check as the poll",
+        "note": "Meant to answer only the server itself, run by hand after downtime. Same check as the poll, with the same reliance on the web server in front",
         "source": "src/app/api/backfill/route.ts:29, src/app/api/backfill/route.ts:39-40"
       }
     ]
