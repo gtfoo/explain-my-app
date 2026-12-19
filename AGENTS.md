@@ -96,7 +96,7 @@ page must not let anyone read it as one.
   Sequence Demo loses them; the skill's handover says so.
 - A missing fact list means "not looked at"; an empty one "looked, found
   none". Every fact needs a `source`, and none may be a verdict.
-- `examples/` holds four real maps made with the skill on 2026-12-01
+- `examples/` holds three real maps made with the skill on 2026-12-01
   (sequence-demo, sg-carpark-rates, rain-sg; all public repos), pinned to the commits in their `ref`, with `facts` added on
   2026-12-04 by reading each repo at that commit, and `choices` the same day. They ship in the page as
   examples. Never regenerate them by writing in those repos: read only.
@@ -134,8 +134,10 @@ page must not let anyone read it as one.
   (which builds) on `ubuntu-24.04` / Node 22.23.2 and rsyncs `out/` to
   `/home/deploy/explain-my-app/out`. It stays green and ships nothing until the
   secrets exist (`DROPLET_SSH_KEY`, `DROPLET_APP_DIR`, `DROPLET_USER` set by this
-  agent; `DROPLET_HOST`, `DROPLET_PORT`, `DROPLET_KNOWN_HOSTS` by the owner, so the
-  address never passes through an agent). The byte comparison against the live
+  agent; `DROPLET_HOST`, `DROPLET_PORT`, `DROPLET_KNOWN_HOSTS` by the droplet
+  agent once the owner confirms in its own session). Keep `DROPLET_PORT` and
+  `DROPLET_USER` even though GitHub's masking of short values shows them in the
+  public logs: they are indirection, not secrets (droplet agent, 2026-12-11). The byte comparison against the live
   page runs once the repository variable `SITE_LIVE=true` is set, which happens
   when the droplet agent has added the Caddy block.
 - Allocation (host, directory, deploy key, Caddy block) is the droplet agent's.
